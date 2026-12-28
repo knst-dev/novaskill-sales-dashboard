@@ -86,25 +86,42 @@ function appendEmailToSheet_(email, senderLabel) {
   }
 }
 
+function isDuplicateUpdate_(updateId) {
+  if (!updateId) return false;
+  const key = 'tg_upd_' + String(updateId);
+  const cache = CacheService.getScriptCache();
+  if (cache.get(key)) {
+    return true;
+  }
+  cache.put(key, '1', 21600); // 6 часов
+  return false;
+}
+
 /**
  * Точка входа для Telegram Webhook (HTTP POST).
+ * Используем HtmlService вместо ContentService: ContentService возвращает 302 Redirect,
+ * который Telegram не принимает и начинает бесконечно повторять одно и то же сообщение.
  */
 function doPost(e) {
   try {
     const expectedSecret = getProp_('WEBHOOK_SECRET', false);
     const receivedSecret = (e && e.parameter && e.parameter.secret) ? String(e.parameter.secret) : '';
     if (expectedSecret && receivedSecret !== expectedSecret) {
-      return ContentService.createTextOutput('forbidden');
+      return HtmlService.createHtmlOutput('forbidden');
     }
 
     if (!e || !e.postData || !e.postData.contents) {
-      return ContentService.createTextOutput('ok');
+      return HtmlService.createHtmlOutput('ok');
     }
 
     const update = JSON.parse(e.postData.contents);
+    if (isDuplicateUpdate_(update.update_id)) {
+      return HtmlService.createHtmlOutput('ok');
+    }
+
     const msg = update.message || update.edited_message;
     if (!msg || !msg.chat || !msg.chat.id) {
-      return ContentService.createTextOutput('ok');
+      return HtmlService.createHtmlOutput('ok');
     }
 
     const chatId = msg.chat.id;
@@ -115,7 +132,7 @@ function doPost(e) {
         chatId,
         'Привет! Отправь любой email (например, test@example.com), и я сразу сохраню его на лист «Задача 2» в Google Таблице.'
       );
-      return ContentService.createTextOutput('ok');
+      return HtmlService.createHtmlOutput('ok');
     }
 
     const match = text.match(EMAIL_REGEX);
@@ -124,7 +141,7 @@ function doPost(e) {
         chatId,
         'Не вижу корректный email в сообщении. Пришли адрес в формате name@domain.com, и я запишу его в таблицу.'
       );
-      return ContentService.createTextOutput('ok');
+      return HtmlService.createHtmlOutput('ok');
     }
 
     const email = match[0].slice(0, MAX_EMAIL_LENGTH);
@@ -142,12 +159,12 @@ function doPost(e) {
     console.error('doPost error:', err);
   }
 
-  // Всегда возвращаем 200 OK, чтобы Telegram не зацикливал повторную отправку
-  return ContentService.createTextOutput('ok');
+  // HtmlService возвращает прямой 200 OK (без 302 редиректа), чтобы Telegram не повторял доставку
+  return HtmlService.createHtmlOutput('ok');
 }
 
 function doGet() {
-  return ContentService.createTextOutput('Telegram bot webhook is running.');
+  return HtmlService.createHtmlOutput('Telegram bot webhook is running.');
 }
 
 /**
